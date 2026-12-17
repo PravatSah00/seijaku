@@ -24,6 +24,7 @@
 # production
 /build
 /backend/dist
+/backend/backups
 
 # misc
 .DS_Store
