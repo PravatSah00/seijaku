@@ -4,6 +4,7 @@ import {
     NotificationStatus,
     AbandonedCartNotificationType,
     CustomerStatus,
+    Prisma,
 } from '@prisma/client';
 import { prisma } from '../prisma.js';
 import { sendAbandonedCartEmail } from '../email/notifire.js';
@@ -194,6 +195,13 @@ export async function processAbandonedWishlist(): Promise<void> {
             }
         }
     } catch (error) {
+        if (error instanceof Prisma.PrismaClientInitializationError) {
+            console.error(
+                '[AbandonedCart] Database unreachable; skipping wishlist check:',
+                error.message.split('\n').pop() ?? error.message,
+            );
+            return;
+        }
         console.error(
             '[AbandonedCart] Failed to process wishlist',
             error,
@@ -201,10 +209,7 @@ export async function processAbandonedWishlist(): Promise<void> {
     }
 }
 
-/**
- * Run every 10 minutes.
- */
-cron.schedule('*/10 * * * *', async () => {
+async function runAbandonedWishlistJob(): Promise<void> {
     try {
         console.log('[AbandonedCart] Running abandoned wishlist job...');
         await processAbandonedWishlist();
@@ -212,12 +217,14 @@ cron.schedule('*/10 * * * *', async () => {
     } catch (error) {
         console.error('[AbandonedCart] Job failed:', error);
     }
-});
-
-try {
-    console.log('[AbandonedCart] Running abandoned wishlist job...');
-    await processAbandonedWishlist();
-    console.log('[AbandonedCart] Abandoned wishlist job complete.');
-} catch ( error ) {
-    console.error('[AbandonedCart] Job failed:', error);
 }
+
+/**
+ * Run every 10 minutes.
+ */
+cron.schedule('*/10 * * * *', runAbandonedWishlistJob);
+
+// Run once asynchronously after startup so a cold/unreachable DB never blocks app.listen().
+setTimeout(() => {
+    void runAbandonedWishlistJob();
+}, 0);

@@ -35,17 +35,50 @@ async function proxyRequest(request: NextRequest, params: { path?: string[] }) {
     }
   }
 
-  const response = await fetch(targetUrl, {
-    method: request.method,
-    headers,
-    body,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(targetUrl, {
+      method: request.method,
+      headers,
+      body,
+      cache: "no-store",
+    });
+  } catch (err) {
+    console.error("[public-proxy] upstream fetch failed", {
+      targetUrl,
+      method: request.method,
+      err,
+    });
+    return NextResponse.json(
+      { error: "Unable to reach the backend service. Please try again in a moment." },
+      { status: 502 }
+    );
+  }
 
-  return new NextResponse(await response.text(), {
+  if (response.status === 204 || response.status === 304) {
+    return new NextResponse(null, { status: response.status });
+  }
+
+  const responseText = await response.text();
+  const responseContentType = response.headers.get("content-type") ?? "";
+
+  if (!response.ok && !responseContentType.includes("application/json")) {
+    console.error("[public-proxy] upstream returned non-JSON error", {
+      targetUrl,
+      method: request.method,
+      status: response.status,
+      contentType: responseContentType,
+    });
+    return NextResponse.json(
+      { error: `Backend service error (${response.status}). Please try again.` },
+      { status: response.status }
+    );
+  }
+
+  return new NextResponse(responseText, {
     status: response.status,
     headers: {
-      "Content-Type": response.headers.get("content-type") ?? "application/json",
+      "Content-Type": responseContentType || "application/json",
     },
   });
 }
