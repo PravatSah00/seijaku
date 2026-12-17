@@ -68,9 +68,12 @@ async function proxyRequest(request: NextRequest, params: { path?: string[] }) {
       method: request.method,
       status: response.status,
       contentType: responseContentType,
+      bodyPreview: responseText.slice(0, 200),
     });
+    const devHint =
+      process.env.NODE_ENV === "development" ? ` (upstream: ${targetUrl})` : "";
     return NextResponse.json(
-      { error: `Backend service error (${response.status}). Please try again.` },
+      { error: `Backend service error (${response.status}). Please try again.${devHint}` },
       { status: response.status }
     );
   }
