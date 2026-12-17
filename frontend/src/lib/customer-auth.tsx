@@ -44,6 +44,56 @@ type CustomerAuthContextValue = {
 
 const CUSTOMER_TOKEN_KEY = "seijaku-customer-token";
 
+async function postCustomerJson(
+  url: string,
+  options: {
+    method?: "POST" | "PUT";
+    body: unknown;
+    token?: string;
+    networkError: string;
+    fallbackError: string;
+  }
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  let res: Response;
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (options.token) {
+      headers.Authorization = `Bearer ${options.token}`;
+    }
+
+    res = await fetch(url, {
+      method: options.method ?? "POST",
+      headers,
+      body: JSON.stringify(options.body),
+    });
+  } catch {
+    return { ok: false, error: options.networkError };
+  }
+
+  let data: Record<string, unknown> | null = null;
+  try {
+    const text = await res.text();
+    if (text) {
+      data = JSON.parse(text) as Record<string, unknown>;
+    }
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const message =
+      typeof data?.error === "string" && data.error.trim()
+        ? data.error
+        : `${options.fallbackError} (${res.status})`;
+    return { ok: false, error: message };
+  }
+
+  return { ok: true, data: data ?? {} };
+}
+
 const CustomerAuthContext = createContext<CustomerAuthContextValue | null>(null);
 
 export function CustomerAuthProvider({ children }: { children: React.ReactNode }) {
@@ -105,62 +155,51 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
     };
   }, [token, fetchCurrentCustomer]);
 
-  const login = async (email: string, password: string) => {
-    try {
-      const res = await fetch("/api/public/customer/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        return { success: false, error: data.error || "Login failed" };
-      }
-
-      const authToken = data.token;
-      localStorage.setItem(CUSTOMER_TOKEN_KEY, authToken);
-      setToken(authToken);
-      setCustomer(data.customer);
-      await fetchCurrentCustomer(authToken);
-
-      return { success: true, wishlist: data.wishlist || [] };
-    } catch {
-      return { success: false, error: "Network error occurred during login" };
+  const completeAuthSession = async (data: Record<string, unknown>, invalidMessage: string) => {
+    const authToken = typeof data.token === "string" ? data.token : "";
+    if (!authToken) {
+      return { success: false as const, error: invalidMessage };
     }
+
+    localStorage.setItem(CUSTOMER_TOKEN_KEY, authToken);
+    setToken(authToken);
+    setCustomer((data.customer as CustomerUser) ?? null);
+    await fetchCurrentCustomer(authToken);
+    return { success: true as const };
+  };
+
+  const login = async (email: string, password: string) => {
+    const result = await postCustomerJson("/api/public/customer/auth/login", {
+      body: { email, password },
+      networkError: "Network error occurred during login",
+      fallbackError: "Login failed",
+    });
+    if (!result.ok) {
+      return { success: false, error: result.error };
+    }
+
+    const session = await completeAuthSession(result.data, "Invalid login response from server");
+    if (!session.success) {
+      return session;
+    }
+
+    return {
+      success: true,
+      wishlist: Array.isArray(result.data.wishlist) ? (result.data.wishlist as string[]) : [],
+    };
   };
 
   const register = async (input: { email: string; password: string; name?: string; phone?: string }) => {
-    try {
-      const res = await fetch("/api/public/customer/auth/register", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(input),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        return { success: false, error: data.error || "Registration failed" };
-      }
-
-      const authToken = data.token;
-      localStorage.setItem(CUSTOMER_TOKEN_KEY, authToken);
-      setToken(authToken);
-      setCustomer(data.customer);
-      await fetchCurrentCustomer(authToken);
-
-      return { success: true };
-    } catch {
-      return { success: false, error: "Network error occurred during registration" };
+    const result = await postCustomerJson("/api/public/customer/auth/register", {
+      body: input,
+      networkError: "Network error occurred during registration",
+      fallbackError: "Registration failed",
+    });
+    if (!result.ok) {
+      return { success: false, error: result.error };
     }
+
+    return completeAuthSession(result.data, "Invalid registration response from server");
   };
 
   const logout = () => {
@@ -173,52 +212,37 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
   const updateProfile = async (data: { name?: string; phone?: string }) => {
     if (!token) return { success: false, error: "Not logged in" };
 
-    try {
-      const res = await fetch("/api/public/customer/profile", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(data),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        return { success: false, error: json.error || "Failed to update profile" };
-      }
-
-      setCustomer(json.customer);
-      return { success: true };
-    } catch {
-      return { success: false, error: "Network error occurred" };
+    const result = await postCustomerJson("/api/public/customer/profile", {
+      method: "PUT",
+      body: data,
+      token,
+      networkError: "Network error occurred",
+      fallbackError: "Failed to update profile",
+    });
+    if (!result.ok) {
+      return { success: false, error: result.error };
     }
+
+    if (result.data.customer) {
+      setCustomer(result.data.customer as CustomerUser);
+    }
+    return { success: true };
   };
 
   const changePassword = async (data: { currentPassword: string; newPassword: string }) => {
     if (!token) return { success: false, error: "Not logged in" };
 
-    try {
-      const res = await fetch("/api/public/customer/change-password", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(data),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        return { success: false, error: json.error || "Failed to change password" };
-      }
-
-      return { success: true };
-    } catch {
-      return { success: false, error: "Network error occurred" };
+    const result = await postCustomerJson("/api/public/customer/change-password", {
+      body: data,
+      token,
+      networkError: "Network error occurred",
+      fallbackError: "Failed to change password",
+    });
+    if (!result.ok) {
+      return { success: false, error: result.error };
     }
+
+    return { success: true };
   };
 
   const refreshCustomer = async () => {

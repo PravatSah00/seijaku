@@ -140,16 +140,15 @@ customerRouter.post(
         },
       });
 
-    try {
-      await syncUserToBrevo({
-        id       : customer.id,
-        email    : customer.email,
-        firstName: customer.name || "",
-        phone    : customer.phone || "",
-      });
-    } catch (error) {
+    // Sync to Brevo asynchronously so external API latency or outages never block or time out registration.
+    void syncUserToBrevo({
+      id       : customer.id,
+      email    : customer.email,
+      firstName: customer.name || "",
+      phone    : customer.phone || "",
+    }).catch((error) => {
       console.error("Brevo sync failed:", error);
-    }
+    });
 
     const token = signCustomerToken({
       customerId: customer.id,
