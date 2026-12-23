@@ -11,7 +11,7 @@ export interface OrderForPaymentSuccess {
 }
 
 export function buildPaymentSuccessParams(order: OrderForPaymentSuccess) {
-    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.com";
+    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.in";
     const paid    = new Date(order.paymentDate);
 
     return {

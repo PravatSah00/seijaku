@@ -1,4 +1,5 @@
 import { env } from "../../../config.js";
+import { resolveProductImage } from "../../cart/reminder-policy.js";
 
 interface CartItem {
     name      : string;
@@ -19,13 +20,14 @@ export interface AbandonedCartForReminder {
 }
 
 export function buildAbandonedCartParams(cart: AbandonedCartForReminder) {
-    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.com";
+    const baseUrl = (env.PUBLIC_BASE_URL ?? "https://seijaku.in").replace(/\/+$/, "");
+    const mediaBaseUrl = env.ABANDONED_CART_MEDIA_BASE_URL ?? baseUrl;
 
     return {
         customerName: cart.customerName ?? "there",
         brandName   : "Seijaku",
         year        : String(new Date().getFullYear()),
-        supportEmail: "help@seijaku.com",
+        supportEmail: "help@seijaku.in",
         privacyUrl  : `${baseUrl}/privacy`,
         imprintUrl  : `${baseUrl}/imprint`,
 
@@ -38,7 +40,7 @@ export function buildAbandonedCartParams(cart: AbandonedCartForReminder) {
         items: cart.items.map((i) => ({
             name: i.name,
             sku: i.sku,
-            image: i.imageUrl ? `${baseUrl}/${i.imageUrl}` : `https://placehold.co/600x400/png`,
+            image: resolveProductImage(i.imageUrl, mediaBaseUrl),
             quantity: i.quantity,
             lineTotal: i.lineTotal,
         })),

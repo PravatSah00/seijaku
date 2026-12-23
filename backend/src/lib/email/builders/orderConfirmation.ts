@@ -31,14 +31,14 @@ export interface OrderForConfirmation {
 }
 
 export function buildOrderConfirmationParams(order: OrderForConfirmation) {
-    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.com";
+    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.in";
 
     return {
         customerName: order.customerName,
         orderId: order.orderId,
         brandName: "Seijaku",
         year: String(new Date().getFullYear()),
-        supportEmail: "help@seijaku.com",
+        supportEmail: "help@seijaku.in",
         trackingUrl: `${baseUrl}/orders/${order.orderId}/track`,
         privacyUrl: `${baseUrl}/privacy`,
         imprintUrl: `${baseUrl}/imprint`,

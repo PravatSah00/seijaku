@@ -34,8 +34,12 @@ model Customer {
   ritualEntries        RitualEntry[]
   wishlistItems        WishlistItem[]
   cartItems            CartItem[]
+  cartActivityAt       DateTime?
+  cartCycleId          String?
   bulkOrderInquiries   BulkOrderInquiry[]
   CartAbandonedNotification CartAbandonedNotification[]
+
+  @@index([status, cartActivityAt])
 }
 
 model MediaAsset {
@@ -636,15 +640,14 @@ enum NotificationStatus {
 
 //////////////////////////////////////////////////////////////////////////////////
 
-// For now we are storing customer in the notifications table.
-// In the future we will have cartId in the table and we will have a relation with the cart table. 
-// For now we are storing customerId in the table and we will have a relation with the customer table.
+// One reminder of each type per customer and cart activity cycle.
 model CartAbandonedNotification {
   id String @id @default(uuid())
 
   customerId String
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
+  cartCycleId String
   type    AbandonedCartNotificationType
   status  NotificationStatus            @default(PENDING)
   channel NotificationChannel
@@ -655,11 +658,14 @@ model CartAbandonedNotification {
   attemptCount  Int       @default(0)
   lastAttemptAt DateTime?
   errorMessage  String?
+  claimToken    String?
+  claimedAt     DateTime?
+  providerMessageId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([customerId, type])
+  @@unique([customerId, cartCycleId, type])
   @@index([customerId])
   @@index([status, scheduledAt])
 }

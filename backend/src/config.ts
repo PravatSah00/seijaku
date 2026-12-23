@@ -29,7 +29,13 @@ const envSchema = z.object({
   SHIPROCKET_PASSWORD: z.string().min(1),
   SHIPROCKET_WEBHOOK_SECRET: z.string().min(1),
 
-  ABANDON_AFTER_HOURS: z.coerce.number().default(2),
+  ABANDON_AFTER_HOURS: z.coerce.number().positive().finite().default(2),
+  ABANDONED_CART_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  ABANDONED_CART_CRON: z.string().default("*/10 * * * *"),
+  ABANDONED_CART_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
+  ABANDONED_CART_RETRY_MINUTES: z.coerce.number().int().positive().default(15),
+  ABANDONED_CART_MEDIA_BASE_URL: z.string().url().optional(),
+  ABANDONED_CART_TEST_EMAIL: z.string().email().optional(),
 
   // Brevo api key.
   BREVO_API_KEY: z.string().min(1),

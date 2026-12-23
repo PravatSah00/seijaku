@@ -11,7 +11,7 @@ export interface OrderForPaymentFailed {
 }
 
 export function buildPaymentFailedParams(order: OrderForPaymentFailed) {
-    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.com";
+    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.in";
     const failed = new Date(order.failedDate);
 
     return {

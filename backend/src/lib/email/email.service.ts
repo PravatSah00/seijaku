@@ -1,6 +1,6 @@
 // The ONLY place in the app that talks to Brevo's transactional API.
 
-import { brevo } from "../brevo-client.js";
+import { abandonedCartBrevo, brevo } from "../brevo-client.js";
 import { BREVO_TEMPLATES } from "./template.config.js";
 import type { SendTransactionalArgs, SendTransactionalResult } from "./types.js";
 
@@ -27,7 +27,8 @@ export async function sendTransactional({
     if (replyTo) payload.replyTo = replyTo;
 
     try {
-        const result = await brevo.transactionalEmails.sendTransacEmail(payload);
+        const client = template === "ABANDONED_CART" ? abandonedCartBrevo : brevo;
+        const result = await client.transactionalEmails.sendTransacEmail(payload);
         
         console.log(
             `[email:${template}] ::: ${to.email} | ${result.messageId}`,

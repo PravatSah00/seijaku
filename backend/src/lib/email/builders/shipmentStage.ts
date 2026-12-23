@@ -55,7 +55,7 @@ export interface OrderForShipment {
 }
 
 export function buildShipmentStageParams(order: OrderForShipment) {
-    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.com";
+    const baseUrl = env.PUBLIC_BASE_URL ?? "https://seijaku.in";
     const copy = STAGE_COPY[order.stage];
 
     const eta = order.estimatedDelivery

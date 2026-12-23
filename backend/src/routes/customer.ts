@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { hashPassword, signCustomerToken, verifyPassword } from "../lib/auth.js";
 import { prisma } from "../lib/prisma.js";
+import { mutateCustomerCart } from "../lib/cart/activity.js";
 import { requireCustomer } from "../middleware/requireCustomer.js";
 import { asyncHandler, HttpError, parseBody } from "../utils/http.js";
 import { syncUserToBrevo } from "../lib/brevo-contact.js";
@@ -513,50 +514,36 @@ customerRouter.post(
   requireCustomer,
   asyncHandler(async (req, res) => {
     const input = parseBody(cartItemAddSchema, req.body);
-    const product = await prisma.product.findUnique({
-      where: { slug: input.productSlug },
-    });
+    const customerId = req.customer!.customerId;
 
-    if (!product || product.workflowStatus !== "PUBLISHED") {
-      throw new HttpError(404, "Product not found or unavailable");
-    }
-
-    const cartKey = generateCartKey(product.slug, input.variantLabel, input.selectedOptions);
-    const existing = await prisma.cartItem.findUnique({
-      where: {
-        customerId_cartKey: {
-          customerId: req.customer!.customerId,
-          cartKey,
-        },
-      },
-    });
-
-    const quantityToAdd = input.quantity ?? 1;
-
-    if (existing) {
-      await prisma.cartItem.update({
-        where: { id: existing.id },
-        data: {
-          quantity: existing.quantity + quantityToAdd,
-          variantLabel: input.variantLabel || null,
-          selectedOptions: input.selectedOptions || undefined,
-        },
+    await mutateCustomerCart(customerId, async (tx) => {
+      const product = await tx.product.findUnique({
+        where: { slug: input.productSlug },
       });
-    } else {
-      await prisma.cartItem.create({
-        data: {
-          customerId: req.customer!.customerId,
+
+      if (!product || product.workflowStatus !== "PUBLISHED") {
+        throw new HttpError(404, "Product not found or unavailable");
+      }
+
+      const cartKey = generateCartKey(product.slug, input.variantLabel, input.selectedOptions);
+      const quantity = input.quantity ?? 1;
+
+      await tx.cartItem.upsert({
+        where: { customerId_cartKey: { customerId, cartKey } },
+        update: { quantity: { increment: quantity } },
+        create: {
+          customerId,
           productId: product.id,
           cartKey,
-          quantity: quantityToAdd,
+          quantity,
           variantLabel: input.variantLabel || null,
           selectedOptions: input.selectedOptions || undefined,
         },
       });
-    }
+      return true;
+    });
 
-    const result = await getCustomerCart(req.customer!.customerId);
-    res.json(result);
+    res.json(await getCustomerCart(customerId));
   })
 );
 
@@ -566,28 +553,20 @@ customerRouter.put(
   requireCustomer,
   asyncHandler(async (req, res) => {
     const input = parseBody(cartItemUpdateSchema, req.body);
+    const customerId = req.customer!.customerId;
 
-    if (input.quantity <= 0) {
-      await prisma.cartItem.deleteMany({
-        where: {
-          customerId: req.customer!.customerId,
-          cartKey: input.cartKey,
-        },
-      });
-    } else {
-      await prisma.cartItem.updateMany({
-        where: {
-          customerId: req.customer!.customerId,
-          cartKey: input.cartKey,
-        },
-        data: {
-          quantity: input.quantity,
-        },
-      });
-    }
+    await mutateCustomerCart(customerId, async (tx) => {
+      const where = { customerId, cartKey: input.cartKey };
+      const result = input.quantity <= 0
+        ? await tx.cartItem.deleteMany({ where })
+        : await tx.cartItem.updateMany({
+            where: { ...where, quantity: { not: input.quantity } },
+            data: { quantity: input.quantity },
+          });
+      return result.count > 0;
+    });
 
-    const result = await getCustomerCart(req.customer!.customerId);
-    res.json(result);
+    res.json(await getCustomerCart(customerId));
   })
 );
 
@@ -601,15 +580,15 @@ customerRouter.delete(
       throw new HttpError(400, "Missing cartKey");
     }
 
-    await prisma.cartItem.deleteMany({
-      where: {
-        customerId: req.customer!.customerId,
-        cartKey,
-      },
+    const customerId = req.customer!.customerId;
+    await mutateCustomerCart(customerId, async (tx) => {
+      const result = await tx.cartItem.deleteMany({
+        where: { customerId, cartKey },
+      });
+      return result.count > 0;
     });
 
-    const result = await getCustomerCart(req.customer!.customerId);
-    res.json(result);
+    res.json(await getCustomerCart(customerId));
   })
 );
 
@@ -618,18 +597,14 @@ customerRouter.delete(
   "/cart",
   requireCustomer,
   asyncHandler(async (req, res) => {
-    await prisma.cartItem.deleteMany({
-      where: {
-        customerId: req.customer!.customerId,
-      },
+    const customerId = req.customer!.customerId;
+
+    await mutateCustomerCart(customerId, async (tx) => {
+      const result = await tx.cartItem.deleteMany({ where: { customerId } });
+      return result.count > 0;
     });
 
-    res.json({
-      ok: true,
-      cart: [],
-      count: 0,
-      subtotal: 0,
-    });
+    res.json({ ok: true, cart: [], count: 0, subtotal: 0 });
   })
 );
 
@@ -639,56 +614,56 @@ customerRouter.post(
   requireCustomer,
   asyncHandler(async (req, res) => {
     const { items } = parseBody(cartSyncSchema, req.body);
+    const customerId = req.customer!.customerId;
 
     if (items.length > 0) {
-      const slugs = [...new Set(items.map((it) => it.productSlug))];
-      const products = await prisma.product.findMany({
-        where: { slug: { in: slugs } },
-        select: { id: true, slug: true, workflowStatus: true },
-      });
-      const productMap = new Map(products.map((p) => [p.slug, p]));
-
-      for (const item of items) {
-        const product = productMap.get(item.productSlug);
-        if (!product || product.workflowStatus !== "PUBLISHED") continue;
-
-        const cartKey = generateCartKey(product.slug, item.variantLabel, item.selectedOptions);
-        const existing = await prisma.cartItem.findUnique({
-          where: {
-            customerId_cartKey: {
-              customerId: req.customer!.customerId,
-              cartKey,
-            },
-          },
+      await mutateCustomerCart(customerId, async (tx) => {
+        const slugs = [...new Set(items.map((it) => it.productSlug))];
+        const products = await tx.product.findMany({
+          where: { slug: { in: slugs } },
+          select: { id: true, slug: true, workflowStatus: true },
         });
+        const productMap = new Map(products.map((p) => [p.slug, p]));
+        let changed = false;
 
-        const syncQty = item.quantity ?? 1;
+        for (const item of items) {
+          const product = productMap.get(item.productSlug);
+          if (!product || product.workflowStatus !== "PUBLISHED") continue;
 
-        if (existing) {
-          await prisma.cartItem.update({
-            where: { id: existing.id },
-            data: {
-              quantity: Math.max(existing.quantity, syncQty),
-              variantLabel: item.variantLabel || null,
-              selectedOptions: item.selectedOptions || undefined,
-            },
+          const cartKey = generateCartKey(product.slug, item.variantLabel, item.selectedOptions);
+          const existing = await tx.cartItem.findUnique({
+            where: { customerId_cartKey: { customerId, cartKey } },
           });
-        } else {
-          await prisma.cartItem.create({
-            data: {
-              customerId: req.customer!.customerId,
-              productId: product.id,
-              cartKey,
-              quantity: syncQty,
-              variantLabel: item.variantLabel || null,
-              selectedOptions: item.selectedOptions || undefined,
-            },
-          });
+          const quantity = item.quantity ?? 1;
+
+          if (existing) {
+            // Keep the existing merge semantics, but do not touch unchanged rows.
+            if (quantity > existing.quantity) {
+              await tx.cartItem.update({
+                where: { id: existing.id },
+                data: { quantity },
+              });
+              changed = true;
+            }
+          } else {
+            await tx.cartItem.create({
+              data: {
+                customerId,
+                productId: product.id,
+                cartKey,
+                quantity,
+                variantLabel: item.variantLabel || null,
+                selectedOptions: item.selectedOptions || undefined,
+              },
+            });
+            changed = true;
+          }
         }
-      }
+
+        return changed;
+      });
     }
 
-    const result = await getCustomerCart(req.customer!.customerId);
-    res.json(result);
+    res.json(await getCustomerCart(customerId));
   })
 );
